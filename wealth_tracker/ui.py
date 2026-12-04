@@ -7,6 +7,7 @@ from datetime import date
 import pandas as pd
 import streamlit as st
 
+from wealth_tracker.budget_ui import render_budget
 from wealth_tracker.model import CATEGORIES, Account, project, validate_accounts
 from wealth_tracker.storage import (
     DEFAULT_DB,
@@ -63,11 +64,11 @@ def frame_accounts(frame: pd.DataFrame) -> list[Account]:
 
 def main() -> None:
     st.title("Wealth Tracker")
-    st.caption("Your balances. Your assumptions. A clearer picture.")
+    st.caption("Your household budget. Your wealth. Your plans.")
     st.sidebar.header("Local workspace")
     st.sidebar.caption(
         "GBP only. The workbook is read locally and never modified. "
-        "Saved snapshots live in a local SQLite database, excluded from Git."
+        "Budgets and snapshots live in a local SQLite database, excluded from Git."
     )
     snapshots = list_snapshots(DEFAULT_DB)
     dates = [day for day, _ in snapshots]
@@ -104,7 +105,9 @@ def main() -> None:
                         st.warning(message)
                     st.caption("Preview only. Nothing is saved until you confirm below.")
 
-    overview, editor, scenarios = st.tabs(["Overview", "Accounts & snapshots", "Projections"])
+    household, overview, editor, scenarios = st.tabs(
+        ["Household budget", "Overview", "Accounts & snapshots", "Projections"]
+    )
     with overview:
         if selected:
             saved_accounts = load_snapshot(DEFAULT_DB, selected)
@@ -185,7 +188,7 @@ def main() -> None:
             note = st.text_input("Snapshot note", placeholder="For example: month-end balances")
             replace = st.checkbox("Replace an existing snapshot on this date")
             reviewed = st.checkbox("I have reviewed the date, balances, rates and liabilities")
-            save = st.form_submit_button("Save snapshot", type="primary")
+            save = st.form_submit_button("Save snapshot", type="primary", key="save-snapshot")
             preview_changes = st.form_submit_button("Preview projections without saving")
         accounts = None
         try:
@@ -206,6 +209,9 @@ def main() -> None:
                 else:
                     st.success("Snapshot saved locally. It is now available in the sidebar.")
                     st.rerun()
+
+    with household:
+        render_budget(DEFAULT_DB)
 
     with scenarios:
         st.subheader("What could the future look like?")

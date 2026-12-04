@@ -6,77 +6,24 @@ import pytest
 from rich.console import Console
 
 from wealth_tracker import cli
+from wealth_tracker.budget import BudgetItem, HouseholdBudget, save_budget
 from wealth_tracker.model import Account
-from wealth_tracker.storage import list_snapshots, save_snapshot
-from wealth_tracker.workbook import ImportPreview
+from wealth_tracker.storage import save_snapshot
 
 
 @pytest.fixture
 def output(monkeypatch):
     buffer = StringIO()
-    console = Console(file=buffer, width=140, color_system=None)
+    console = Console(file=buffer, width=100, color_system=None)
     monkeypatch.setattr(cli, "console", console)
     monkeypatch.setattr(cli, "error_console", console)
     return buffer
 
 
-def test_terminal_status_history_and_projections_share_saved_data(tmp_path, output):
-    db = tmp_path / "test.db"
-    save_snapshot(
-        db,
-        date(2025, 1, 1),
-        [Account("[literal name]", "Cash", 10000), Account("Loan", "Debt", 1000, 100)],
-    )
-    for command in [["status"], ["history"], ["project", "--years", "1", "--inflation", "0"]]:
-        assert cli.main(["--db", str(db), *command]) == 0
-    text = output.getvalue()
-    assert "[SNAPSHOT 2025-01-01]" in text
-    assert "[literal name]" in text
-    assert "9,000.00" in text
-    assert "2026-01-01" in text
-    assert "10,000" in text
-    assert "[RECORDED HISTORY]" in text
-
-
-def test_import_preview_and_declined_confirmation_do_not_save(tmp_path, monkeypatch, output):
-    workbook = tmp_path / "input.xlsx"
-    workbook.write_bytes(b"synthetic")
-    db = tmp_path / "test.db"
-    monkeypatch.setattr(
-        cli,
-        "preview_workbook",
-        lambda _: ImportPreview(
-            date(2025, 1, 1), [Account("Cash", "Cash", 123)], ("Review rates",)
-        ),
-    )
-    assert cli.main(["--db", str(db), "import", str(workbook)]) == 0
-    assert not db.exists()
-    monkeypatch.setattr(cli.Confirm, "ask", lambda *args, **kwargs: False)
-    assert cli.main(["--db", str(db), "import", str(workbook), "--save"]) == 0
-    assert not db.exists()
-    monkeypatch.setattr(cli.Confirm, "ask", lambda *args, **kwargs: True)
-    assert cli.main(["--db", str(db), "import", str(workbook), "--save"]) == 0
-    assert list_snapshots(db)[0][0] == date(2025, 1, 1)
-
-
-@pytest.mark.parametrize(
-    "arguments, message",
-    [
-        (["status"], "No saved snapshots"),
-        (["history"], "No recorded history"),
-        (["project", "--spread", "-1"], "Scenario spread"),
-        (["import", "missing.xlsx", "--replace"], "--replace requires --save"),
-        (["import", "missing.xlsx"], "missing.xlsx"),
-        (["ui", "--port", "0"], "Port must be"),
-    ],
-)
-def test_terminal_errors_are_visible_and_nonzero(tmp_path, output, arguments, message):
-    assert cli.main(["--db", str(tmp_path / "test.db"), *arguments]) == 1
-    assert "[-]" in output.getvalue()
-    assert message in output.getvalue()
-
-
-def test_ui_launcher_uses_packaged_dashboard_and_forwards_database(tmp_path, monkeypatch, output):
+@pytest.mark.parametrize("alias", [[], ["ui"]])
+def test_launcher_defaults_to_packaged_dashboard_and_forwards_settings(
+    tmp_path, monkeypatch, output, alias
+):
     calls = []
 
     def launch(arguments, **kwargs):
@@ -85,7 +32,7 @@ def test_ui_launcher_uses_packaged_dashboard_and_forwards_database(tmp_path, mon
 
     monkeypatch.setattr(cli.subprocess, "call", launch)
     db = tmp_path / "custom.db"
-    assert cli.main(["--db", str(db), "ui", "--port", "8512"]) == 0
+    assert cli.main(["--db", str(db), *alias, "--port", "8512"]) == 0
     arguments, options = calls[0]
     entrypoint = Path(arguments[4])
     assert entrypoint == Path(cli.__file__).with_name("ui.py")
@@ -94,9 +41,78 @@ def test_ui_launcher_uses_packaged_dashboard_and_forwards_database(tmp_path, mon
     assert "--server.port=8512" in arguments
     assert "--browser.gatherUsageStats=false" in arguments
     assert options["env"]["WEALTH_TRACKER_DB"] == str(db.resolve())
+    assert "http://127.0.0.1:8512" in output.getvalue()
+    assert not db.exists()
 
 
-def test_ui_server_failure_is_reported(tmp_path, monkeypatch, output):
+def test_help_is_a_small_launcher_not_a_set_of_finance_commands(capsys, monkeypatch):
+    monkeypatch.setattr(
+        cli.subprocess, "call", lambda *args, **kwargs: pytest.fail("Help must not start a server.")
+    )
+    with pytest.raises(SystemExit) as result:
+        cli.main(["--help"])
+    assert result.value.code == 0
+    help_text = capsys.readouterr().out
+    assert "--port" in help_text
+    assert "--db" in help_text
+    assert "--summary" in help_text
+    assert "status" not in help_text
+    assert "history" not in help_text
+    assert "project" not in help_text
+    assert "import" not in help_text
+
+
+def test_invalid_port_and_failed_server_are_reported(tmp_path, monkeypatch, output):
+    assert cli.main(["--port", "0"]) == 1
+    assert "Port must be between" in output.getvalue()
     monkeypatch.setattr(cli.subprocess, "call", lambda *args, **kwargs: 1)
-    assert cli.main(["--db", str(tmp_path / "test.db"), "ui"]) == 1
+    assert cli.main(["--db", str(tmp_path / "test.db")]) == 1
     assert "Browser server exited with status 1" in output.getvalue()
+
+
+def test_launcher_os_error_is_visible(monkeypatch, output):
+    def launch(*args, **kwargs):
+        raise OSError("Cannot start Python")
+
+    monkeypatch.setattr(cli.subprocess, "call", launch)
+    assert cli.main([]) == 1
+    assert "Cannot start Python" in output.getvalue()
+
+
+def test_summary_shows_saved_transfers_and_net_worth_without_starting_server(
+    tmp_path, monkeypatch, output
+):
+    db = tmp_path / "test.db"
+    save_budget(db, HouseholdBudget(date(2026, 12, 1), 3000, 2000, (BudgetItem("Bills", 1500),)))
+    save_snapshot(
+        db,
+        date(2025, 1, 1),
+        [Account("Savings", "Cash", 10000), Account("Loan", "Debt", 1000)],
+    )
+    monkeypatch.setattr(
+        cli.subprocess,
+        "call",
+        lambda *args, **kwargs: pytest.fail("Summary must not start a server."),
+    )
+    assert cli.main(["--db", str(db), "--summary"]) == 0
+    text = output.getvalue()
+    assert "HOUSEHOLD BUDGET 2026-12" in text
+    assert "900.00" in text
+    assert "600.00" in text
+    assert "2,100.00" in text
+    assert "1,400.00" in text
+    assert "Net worth on 2025-01-01: GBP 9,000.00" in text
+
+
+def test_summary_reports_missing_data_without_creating_a_database(tmp_path, output):
+    db = tmp_path / "not-created.db"
+    assert cli.main(["--db", str(db), "--summary"]) == 0
+    assert "No saved data yet" in output.getvalue()
+    assert not db.exists()
+
+
+def test_corrupt_summary_database_is_an_explicit_failure(tmp_path, output):
+    db = tmp_path / "corrupt.db"
+    db.write_bytes(b"not a database")
+    assert cli.main(["--db", str(db), "--summary"]) == 1
+    assert "[-]" in output.getvalue()

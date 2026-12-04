@@ -6,6 +6,7 @@ from streamlit.dataframe_util import convert_arrow_bytes_to_pandas_df
 from streamlit.testing.v1 import AppTest
 
 from wealth_tracker import storage
+from wealth_tracker.budget import BudgetItem, HouseholdBudget, load_budget, save_budget
 from wealth_tracker.model import Account
 
 APP = Path(__file__).resolve().parents[1] / "wealth_tracker" / "ui.py"
@@ -16,7 +17,7 @@ def test_empty_app_loads_and_requires_accounts(tmp_path, monkeypatch):
     app = AppTest.from_file(str(APP)).run()
     assert not app.exception
     assert not app.error
-    app.button[0].click().run()
+    app.button(key="save-snapshot").click().run()
     assert not app.exception
     assert any("at least one account" in e.value for e in app.error)
 
@@ -36,14 +37,18 @@ def test_saved_accounts_render_project_and_require_review_before_save(tmp_path, 
     app.slider[0].set_value(10).run()
     assert not app.exception
     assert "Central ending net worth" in app.metric[3].label
-    app.button[0].click().run()
+    app.button(key="save-snapshot").click().run()
     assert any("Review and confirm" in e.value for e in app.error)
-    app.checkbox[1].check()
-    app.button[0].click().run()
+    next(
+        w
+        for w in app.checkbox
+        if w.label == "I have reviewed the date, balances, rates and liabilities"
+    ).check()
+    app.button(key="save-snapshot").click().run()
     assert any("already exists" in e.value for e in app.error)
-    app.checkbox[0].check()
+    next(w for w in app.checkbox if w.label == "Replace an existing snapshot on this date").check()
     app.text_input[0].set_value("Reviewed update")
-    app.button[0].click().run()
+    app.button(key="save-snapshot").click().run()
     assert not app.exception
     assert not app.error
     assert storage.list_snapshots(db)[0][1] == "Reviewed update"
@@ -65,3 +70,74 @@ def test_projection_table_groups_thousands_without_changing_numeric_values(
     displayed = convert_arrow_bytes_to_pandas_df(table.proto.arrow_data.styler.display_values)
     assert list(displayed.iloc[0, 1:]) == [expected, expected, "0.00", expected]
     assert table.value["Nominal net worth"].iloc[0] == balance
+
+
+def test_household_plan_can_be_created_from_empty_editor(tmp_path, monkeypatch):
+    db = tmp_path / "test.db"
+    monkeypatch.setattr(storage, "DEFAULT_DB", db)
+    app = AppTest.from_file(str(APP)).run()
+    month = date.today().replace(day=1)
+    next(w for w in app.number_input if w.label == "Your monthly take-home income (£)").set_value(
+        3000
+    )
+    next(
+        w for w in app.number_input if w.label == "Partner's monthly take-home income (£)"
+    ).set_value(2000)
+    app.session_state[f"household-items-{month}-None"] = {
+        "edited_rows": {},
+        "deleted_rows": [],
+        "added_rows": [
+            {
+                "Item": "Shared bills",
+                "Type": "Expense",
+                "Paid from": "Joint account",
+                "Split rule": "Salary proportional",
+                "Planned (£)": 1500.0,
+                "Actual (£)": 1400.0,
+            }
+        ],
+    }
+    app.button(key="save-budget").click().run()
+    assert not app.exception
+    assert not app.error
+    budget = load_budget(db, month)
+    assert (budget.your_income, budget.partner_income) == (3000, 2000)
+    assert budget.items == (BudgetItem("Shared bills", 1500, actual=1400),)
+    metrics = {m.label: m.value for m in app.metric}
+    assert metrics["Your joint-account transfer"] == "£900.00"
+    assert metrics["Partner's joint-account transfer"] == "£600.00"
+    assert any("saved locally" in success.value for success in app.success)
+
+
+def test_household_plan_updates_require_confirmation_and_new_month_clears_actuals(
+    tmp_path, monkeypatch
+):
+    db = tmp_path / "test.db"
+    monkeypatch.setattr(storage, "DEFAULT_DB", db)
+    month = date.today().replace(day=1)
+    save_budget(
+        db, HouseholdBudget(month, 3000, 2000, (BudgetItem("Shared bills", 1500, actual=1400),))
+    )
+    app = AppTest.from_file(str(APP)).run()
+    next(w for w in app.number_input if w.label == "Your monthly take-home income (£)").set_value(
+        4000
+    )
+    app.button(key="calculate-budget").click().run()
+    assert not app.exception
+    assert {m.label: m.value for m in app.metric}["Your joint-account transfer"] == "£1,000.00"
+    assert load_budget(db, month).your_income == 3000
+    app.button(key="save-budget").click().run()
+    assert any("already exists" in error.value for error in app.error)
+    next(w for w in app.checkbox if w.label == "Replace the saved budget for this month").check()
+    app.button(key="save-budget").click().run()
+    assert not app.exception
+    assert load_budget(db, month).your_income == 4000
+    next_month = date(month.year + (month.month == 12), month.month % 12 + 1, 1)
+    app.date_input(key="household-month").set_value(next_month).run()
+    assert not app.exception
+    assert any("Actual amounts have been cleared" in info.value for info in app.info)
+    app.button(key="save-budget").click().run()
+    assert not app.exception
+    assert not app.error
+    assert load_budget(db, next_month).items[0].actual is None
+    assert load_budget(db, month).items[0].actual == 1400

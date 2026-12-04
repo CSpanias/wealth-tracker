@@ -1,16 +1,16 @@
 # Wealth Tracker
 
-A local Python app for GBP account balances, dated net-worth snapshots, and
-editable growth scenarios. Built with Streamlit and SQLite.
-Includes a Rich terminal interface matching the cyan headings, tables and coloured
-status prefixes used by ad-kit and email-audit.
+A local Python app for monthly household budgets, GBP account balances,
+dated net-worth snapshots, and editable growth scenarios. Built with Streamlit and SQLite.
+Includes a small Rich launcher with cyan headings and coloured status messages,
+in the style of ad-kit and email-audit. Manage finances in the browser, with an
+optional quick terminal summary.
 
 ## Install with uv (WSL / Linux)
 
 ```bash
 uv tool install git+https://github.com/CSpanias/wealth-tracker
-wealth-tracker --help
-wealth-tracker ui
+wealth-tracker
 ```
 
 The browser dashboard is included in the installed package. A source checkout,
@@ -30,13 +30,13 @@ uv tool install --reinstall --refresh git+https://github.com/CSpanias/wealth-tra
 ```
 
 If another instance is already listening on the default port, use
-`wealth-tracker ui --port 8502`.
+`wealth-tracker --port 8502`.
 
 For source development in WSL, do not reuse a Windows-created `.venv`:
 
 ```bash
 export UV_PROJECT_ENVIRONMENT=/mnt/c/pentest/venvs/wealth-tracker-wsl
-uv run python -m wealth_tracker ui --port 8502
+uv run python -m wealth_tracker --port 8502
 ```
 
 ## Run on Windows
@@ -44,36 +44,28 @@ uv run python -m wealth_tracker ui --port 8502
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[dev]"
-.\.venv\Scripts\python.exe -m wealth_tracker ui
+.\.venv\Scripts\python.exe -m wealth_tracker
 ```
 
 Open http://127.0.0.1:8501. The server binds to loopback only. No account or hosting
 is needed. Stop it with Ctrl+C.
 
-## Terminal commands
+## Simple launcher
 
-After activating the virtual environment (`.\.venv\Scripts\Activate.ps1`):
+Run `wealth-tracker`, or `python -m wealth_tracker`, to open the browser app.
+There are no separate finance subcommands to learn. Workbook import, recorded
+history, account balances, projections and household budgets are all in the UI.
+Use `wealth-tracker --summary` for a quick terminal view of the latest saved
+monthly joint transfers, planned remainders and recorded net worth, without
+starting the browser server. Unsaved drafts are not included.
+The older `wealth-tracker ui` spelling still works as a compatibility alias.
+The old terminal-only `import`, `status`, `history` and `project` commands have
+been removed; their browser equivalents remain available.
 
-```powershell
-wealth-tracker --help
-wealth-tracker ui
-wealth-tracker status
-wealth-tracker status --date 2026-10-01
-wealth-tracker history
-wealth-tracker import C:\path\to\Budgeting.xlsx
-wealth-tracker import C:\path\to\Budgeting.xlsx --save
-wealth-tracker project --years 20 --inflation 2.5 --spread 2
-```
+Only override settings when needed: `--port 8502` changes the local port, and
+`--db C:\path\to\other.db` selects a different SQLite file.
+Use `--help` or `--version` for launcher information.
 
-`python -m wealth_tracker` is an alternative to the executable. Import defaults
-to a preview and does not create a snapshot. `--save` asks for interactive review
-confirmation, defaulting to **no**. `--replace` explicitly allows replacing an
-existing date and requires `--save`. Use the browser editor to adjust imported
-rates and repayments before relying on projections.
-
-The browser and terminal share the same database. For a separate local data file:
-`wealth-tracker --db C:\path\to\other.db status` or
-`wealth-tracker --db C:\path\to\other.db ui`.
 `WEALTH_TRACKER_DB` can also set the default database location.
 Source installs retain `data/wealth.db` in the project. Tool installs use a
 persistent user-data directory, outside uv's disposable environment:
@@ -82,11 +74,12 @@ and `%LOCALAPPDATA%\wealth-tracker\wealth.db` on Windows. The launcher prints th
 exact path. To share the source checkout's existing data with an installed tool:
 
 ```bash
-wealth-tracker --db /mnt/c/pentest/GitHub/wealth-tracker/data/wealth.db ui
+wealth-tracker --db /mnt/c/pentest/GitHub/wealth-tracker/data/wealth.db
 ```
 
 ## First use
 
+- For monthly planning, start in **Household budget** as described below.
 - Open **Accounts & snapshots** and add accounts, or upload your workbook using
   **Import workbook** in the sidebar.
 - Enter positive balances, including liabilities under **Debt**. Use only your
@@ -107,6 +100,47 @@ History charts use only recorded snapshots, never imported forecasts. CSV export
 contain financial data; store them securely. Projection tables display amounts with
 thousands separators and two decimal places (for example, `267,718.87`), while CSV
 exports retain numeric values without display-only grouping.
+
+## Household budget
+
+The first tab answers **what should each of us transfer to the joint account?**
+Enter each person's total monthly take-home income, then add monthly items:
+
+- **Item:** a bill, variable-cost allowance or savings contribution.
+- **Type:** Expense or Savings / transfer.
+- **Paid from:** Joint account or Outside joint account.
+- **Split rule:** Salary proportional, Equal, You only or Partner only.
+- **Planned:** the full monthly amount, not a pre-calculated personal share.
+- **Actual:** an optional total to track monthly spending. Blank means unknown;
+  zero means confirmed no spending.
+
+Salary-proportional rows use
+`your share = item amount * your income / combined income`.
+Both people contribute the same percentage of their salary toward these rows.
+Calculations use pence, round your share half-up, and assign the remainder to
+your partner so the shares always add up exactly. Equal and personal rows can
+make the overall contribution percentages differ. Income is required before
+allocating positive salary-proportional costs.
+
+Joint-account transfers include only rows marked **Joint account**, including any
+personal bills or savings paid through that account. Planned remainders subtract
+all allocated items, including costs outside the joint account and savings.
+Savings and internal transfers are shown separately and do not count as spending.
+Actual spending is a running total of expense rows with an Actual value; the
+dashboard reports how many expense rows have been filled in. It is not assumed
+complete when other Actual cells are blank.
+
+Choose any date in the desired budget month, then calculate transfers or save the
+plan locally. Existing months require explicit replacement confirmation. A new
+month defaults to copying the latest earlier saved plan; you can choose a different
+source or start empty. Copied actual amounts are cleared. Changes to a new month
+do not alter the original. There are no due dates, end dates or payment schedules.
+
+This is a simple monthly planner, not a transaction ledger, bank connection,
+reimbursement calculator or automatic Excel budget importer. Directly paid shared
+costs are allocated but payments between people are not calculated. Budget saves
+do not update net-worth snapshots or projection contributions; maintain those
+separately. The existing workbook importer still imports only net-worth assumptions.
 
 ## Workbook import
 
@@ -149,7 +183,7 @@ The non-pension figure still includes property.
 
 Not yet modelled: taxes, contribution limits, income-based student-loan rules or
 write-offs, changing mortgage rates, retirement withdrawals, future spending,
-goals, detailed budgeting, booking management and investment market volatility.
+goals, transaction-level budgeting, booking management and investment market volatility.
 This is not financial advice.
 
 ## Privacy and backups
