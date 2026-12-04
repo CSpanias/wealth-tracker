@@ -278,7 +278,11 @@ def main() -> None:
             ]
         )
         with st.expander("Annual central projection"):
-            st.dataframe(detail, hide_index=True, width="stretch")
+            st.dataframe(
+                detail.style.format("{:,.2f}", subset=detail.columns.drop("Date")),
+                hide_index=True,
+                width="stretch",
+            )
             st.download_button(
                 "Export annual projection (CSV)",
                 detail.to_csv(index=False).encode("utf-8"),

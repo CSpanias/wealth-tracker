@@ -1,6 +1,8 @@
 from datetime import date
 from pathlib import Path
 
+import pytest
+from streamlit.dataframe_util import convert_arrow_bytes_to_pandas_df
 from streamlit.testing.v1 import AppTest
 
 from wealth_tracker import storage
@@ -45,3 +47,21 @@ def test_saved_accounts_render_project_and_require_review_before_save(tmp_path, 
     assert not app.exception
     assert not app.error
     assert storage.list_snapshots(db)[0][1] == "Reviewed update"
+
+
+@pytest.mark.parametrize(
+    ("category", "expected", "balance"),
+    [("Cash", "267,718.87", 267718.87), ("Debt", "-267,718.87", -267718.87)],
+)
+def test_projection_table_groups_thousands_without_changing_numeric_values(
+    tmp_path, monkeypatch, category, expected, balance
+):
+    db = tmp_path / "test.db"
+    monkeypatch.setattr(storage, "DEFAULT_DB", db)
+    storage.save_snapshot(db, date(2025, 1, 1), [Account("Test", category, abs(balance))])
+    app = AppTest.from_file(str(APP)).run(timeout=20)
+    assert not app.exception
+    table = app.dataframe[-1]
+    displayed = convert_arrow_bytes_to_pandas_df(table.proto.arrow_data.styler.display_values)
+    assert list(displayed.iloc[0, 1:]) == [expected, expected, "0.00", expected]
+    assert table.value["Nominal net worth"].iloc[0] == balance

@@ -104,7 +104,9 @@ wealth-tracker --db /mnt/c/pentest/GitHub/wealth-tracker/data/wealth.db ui
   drafts and scenario controls do not persist across app restarts.
 
 History charts use only recorded snapshots, never imported forecasts. CSV exports
-contain financial data; store them securely.
+contain financial data; store them securely. Projection tables display amounts with
+thousands separators and two decimal places (for example, `267,718.87`), while CSV
+exports retain numeric values without display-only grouping.
 
 ## Workbook import
 
