@@ -6,7 +6,7 @@ from streamlit.testing.v1 import AppTest
 from wealth_tracker import storage
 from wealth_tracker.model import Account
 
-APP = Path(__file__).resolve().parents[1] / "app.py"
+APP = Path(__file__).resolve().parents[1] / "wealth_tracker" / "ui.py"
 
 
 def test_empty_app_loads_and_requires_accounts(tmp_path, monkeypatch):

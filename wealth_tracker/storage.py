@@ -7,14 +7,22 @@ from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
+from platformdirs import user_data_path
+
 from wealth_tracker.model import Account, validate_accounts
 
-DEFAULT_DB = Path(
-    os.environ.get(
-        "WEALTH_TRACKER_DB",
-        str(Path(__file__).resolve().parent.parent / "data" / "wealth.db"),
-    )
-).resolve()
+
+def default_database() -> Path:
+    override = os.environ.get("WEALTH_TRACKER_DB")
+    if override is not None:
+        return Path(override).expanduser().resolve()
+    project = Path(__file__).resolve().parent.parent
+    if (project / "pyproject.toml").is_file():
+        return project / "data" / "wealth.db"
+    return user_data_path("wealth-tracker", appauthor=False) / "wealth.db"
+
+
+DEFAULT_DB = default_database()
 
 
 @contextmanager

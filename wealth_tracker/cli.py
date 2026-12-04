@@ -142,10 +142,10 @@ def run(args: argparse.Namespace) -> None:
     if args.command == "ui":
         if not 1 <= args.port <= 65535:
             raise ValueError("Port must be between 1 and 65535.")
-        entrypoint = Path(__file__).resolve().parent.parent / "app.py"
+        entrypoint = Path(__file__).resolve().with_name("ui.py")
         if not entrypoint.is_file():
             raise ValueError(
-                "Browser app not found. Run from an editable installation of the repository."
+                "Browser app is missing from this installation. Reinstall wealth-tracker."
             )
         section("WEALTH TRACKER")
         message("[*]", f"Starting local dashboard at http://127.0.0.1:{args.port}", "cyan")
@@ -159,7 +159,11 @@ def run(args: argparse.Namespace) -> None:
                 str(entrypoint),
                 "--server.address=127.0.0.1",
                 f"--server.port={args.port}",
+                "--server.headless=true",
+                "--server.maxUploadSize=10",
                 "--browser.gatherUsageStats=false",
+                "--theme.primaryColor=#167D6F",
+                "--theme.base=light",
             ],
             cwd=entrypoint.parent,
             env=os.environ | {"WEALTH_TRACKER_DB": str(args.db.resolve())},

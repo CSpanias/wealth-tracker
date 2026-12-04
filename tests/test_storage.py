@@ -2,6 +2,7 @@ from datetime import date, timedelta
 
 import pytest
 
+from wealth_tracker import storage
 from wealth_tracker.model import Account
 from wealth_tracker.storage import history, list_snapshots, load_snapshot, save_snapshot
 
@@ -47,3 +48,22 @@ def test_rejects_future_dates_and_missing_snapshots(tmp_path):
         save_snapshot(db, date.today() + timedelta(days=1), [Account("Cash", "Cash", 1)])
     with pytest.raises(ValueError, match="not found"):
         load_snapshot(db, date(2000, 1, 1))
+
+
+def test_installed_database_lives_outside_disposable_tool_environment(tmp_path, monkeypatch):
+    monkeypatch.delenv("WEALTH_TRACKER_DB", raising=False)
+    monkeypatch.setattr(
+        storage, "__file__", str(tmp_path / "tool-env" / "wealth_tracker" / "storage.py")
+    )
+    data_directory = tmp_path / "user-data"
+    monkeypatch.setattr(storage, "user_data_path", lambda *args, **kwargs: data_directory)
+    assert storage.default_database() == data_directory / "wealth.db"
+    monkeypatch.setenv("WEALTH_TRACKER_DB", str(tmp_path / "explicit.db"))
+    assert storage.default_database() == tmp_path / "explicit.db"
+
+
+def test_source_install_preserves_existing_project_database(tmp_path, monkeypatch):
+    monkeypatch.delenv("WEALTH_TRACKER_DB", raising=False)
+    monkeypatch.setattr(storage, "__file__", str(tmp_path / "wealth_tracker" / "storage.py"))
+    (tmp_path / "pyproject.toml").touch()
+    assert storage.default_database() == tmp_path / "data" / "wealth.db"

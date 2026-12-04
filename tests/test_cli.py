@@ -1,5 +1,6 @@
 from datetime import date
 from io import StringIO
+from pathlib import Path
 
 import pytest
 from rich.console import Console
@@ -73,3 +74,29 @@ def test_terminal_errors_are_visible_and_nonzero(tmp_path, output, arguments, me
     assert cli.main(["--db", str(tmp_path / "test.db"), *arguments]) == 1
     assert "[-]" in output.getvalue()
     assert message in output.getvalue()
+
+
+def test_ui_launcher_uses_packaged_dashboard_and_forwards_database(tmp_path, monkeypatch, output):
+    calls = []
+
+    def launch(arguments, **kwargs):
+        calls.append((arguments, kwargs))
+        return 0
+
+    monkeypatch.setattr(cli.subprocess, "call", launch)
+    db = tmp_path / "custom.db"
+    assert cli.main(["--db", str(db), "ui", "--port", "8512"]) == 0
+    arguments, options = calls[0]
+    entrypoint = Path(arguments[4])
+    assert entrypoint == Path(cli.__file__).with_name("ui.py")
+    assert entrypoint.is_file()
+    assert "--server.address=127.0.0.1" in arguments
+    assert "--server.port=8512" in arguments
+    assert "--browser.gatherUsageStats=false" in arguments
+    assert options["env"]["WEALTH_TRACKER_DB"] == str(db.resolve())
+
+
+def test_ui_server_failure_is_reported(tmp_path, monkeypatch, output):
+    monkeypatch.setattr(cli.subprocess, "call", lambda *args, **kwargs: 1)
+    assert cli.main(["--db", str(tmp_path / "test.db"), "ui"]) == 1
+    assert "Browser server exited with status 1" in output.getvalue()
