@@ -74,6 +74,27 @@ def test_overview_estimate_is_separate_from_recorded_balances(tmp_path, monkeypa
     assert storage.load_snapshot(db, as_of) == accounts
 
 
+def test_saving_new_snapshot_confirms_and_selects_it(tmp_path, monkeypatch):
+    db = tmp_path / "test.db"
+    monkeypatch.setattr(storage, "DEFAULT_DB", db)
+    today = date.today()
+    old_date = date(today.year - 1, today.month, 1)
+    storage.save_snapshot(db, old_date, [Account("Savings", "Cash", 1000)])
+    app = AppTest.from_file(str(APP)).run(timeout=20)
+    next(w for w in app.date_input if w.label == "Snapshot date").set_value(today)
+    next(
+        w
+        for w in app.checkbox
+        if w.label == "I have reviewed the date, balances, rates and liabilities"
+    ).check()
+    app.button(key="save-snapshot").click().run()
+    assert not app.exception
+    assert not app.error
+    assert app.selectbox(key="snapshot-selected").value == today
+    assert any(today.isoformat() in message.value for message in app.success)
+    assert storage.load_snapshot(db, today) == [Account("Savings", "Cash", 1000)]
+
+
 @pytest.mark.parametrize(
     ("category", "expected", "balance"),
     [("Cash", "267,718.87", 267718.87), ("Debt", "-267,718.87", -267718.87)],
@@ -124,8 +145,8 @@ def test_household_plan_can_be_created_from_empty_editor(tmp_path, monkeypatch):
     assert (budget.your_income, budget.partner_income) == (3000, 2000)
     assert budget.items == (BudgetItem("Shared bills", 1500, actual=1400),)
     metrics = {m.label: m.value for m in app.metric}
-    assert metrics["Your joint-account transfer"] == "£900.00"
-    assert metrics["Partner's joint-account transfer"] == "£600.00"
+    assert metrics["Your transfer"] == "£900.00"
+    assert metrics["Partner's transfer"] == "£600.00"
     assert any("saved locally" in success.value for success in app.success)
 
 
@@ -144,7 +165,7 @@ def test_household_plan_updates_require_confirmation_and_new_month_clears_actual
     )
     app.button(key="calculate-budget").click().run()
     assert not app.exception
-    assert {m.label: m.value for m in app.metric}["Your joint-account transfer"] == "£1,000.00"
+    assert {m.label: m.value for m in app.metric}["Your transfer"] == "£1,000.00"
     assert load_budget(db, month).your_income == 3000
     app.button(key="save-budget").click().run()
     assert any("already exists" in error.value for error in app.error)

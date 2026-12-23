@@ -72,11 +72,15 @@ def main() -> None:
     )
     snapshots = list_snapshots(DEFAULT_DB)
     dates = [day for day, _ in snapshots]
+    saved_selection = st.session_state.pop("snapshot-saved-selection", None)
+    if saved_selection is not None:
+        st.session_state["snapshot-selected"] = saved_selection
     selected = st.sidebar.selectbox(
         "Snapshot to view / copy",
         dates,
         format_func=lambda d: d.isoformat(),
         index=0 if dates else None,
+        key="snapshot-selected",
     )
     if selected:
         base = load_snapshot(DEFAULT_DB, selected)
@@ -225,6 +229,9 @@ def main() -> None:
             reviewed = st.checkbox("I have reviewed the date, balances, rates and liabilities")
             save = st.form_submit_button("Save snapshot", type="primary", key="save-snapshot")
             preview_changes = st.form_submit_button("Preview projections without saving")
+        saved_message = st.session_state.pop("snapshot-saved-message", None)
+        if saved_message:
+            st.success(saved_message)
         accounts = None
         try:
             if len(edited):
@@ -242,7 +249,10 @@ def main() -> None:
                 except ValueError as exc:
                     st.error(str(exc))
                 else:
-                    st.success("Snapshot saved locally. It is now available in the sidebar.")
+                    st.session_state["snapshot-saved-selection"] = as_of
+                    st.session_state["snapshot-saved-message"] = (
+                        f"Snapshot for {as_of.isoformat()} saved locally and selected."
+                    )
                     st.rerun()
 
     with household:

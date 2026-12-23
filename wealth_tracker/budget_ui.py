@@ -190,21 +190,17 @@ def render_budget(path: Path) -> None:
         with st.container(border=True):
             st.markdown("**Joint account transfers**")
             your, partner, joint = st.columns(3)
-            your.metric("Your joint-account transfer", f"£{summary.your_joint_pence / 100:,.2f}")
-            partner.metric(
-                "Partner's joint-account transfer", f"£{summary.partner_joint_pence / 100:,.2f}"
-            )
+            your.metric("Your transfer", f"£{summary.your_joint_pence / 100:,.2f}")
+            partner.metric("Partner's transfer", f"£{summary.partner_joint_pence / 100:,.2f}")
             joint.metric(
-                "Joint account needs",
+                "Total needed",
                 f"£{(summary.your_joint_pence + summary.partner_joint_pence) / 100:,.2f}",
             )
         with st.container(border=True):
             st.markdown("**After all planned items**")
             your, partner, _ = st.columns(3)
-            your.metric("Your planned remainder", f"£{summary.your_remaining_pence / 100:,.2f}")
-            partner.metric(
-                "Partner's planned remainder", f"£{summary.partner_remaining_pence / 100:,.2f}"
-            )
+            your.metric("Your remainder", f"£{summary.your_remaining_pence / 100:,.2f}")
+            partner.metric("Partner's remainder", f"£{summary.partner_remaining_pence / 100:,.2f}")
         if summary.your_remaining_pence < 0 or summary.partner_remaining_pence < 0:
             st.warning(
                 "The plan exceeds at least one person's take-home income. Review the shortfall."
