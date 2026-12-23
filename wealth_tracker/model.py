@@ -59,6 +59,48 @@ class ProjectionPoint:
     non_pension_net_worth: float
 
 
+def _monthly_rates(accounts: list[Account], growth_shift: float = 0) -> list[float]:
+    rates = []
+    for account in accounts:
+        annual = account.annual_return
+        if account.category in ("Investment", "Pension", "Property"):
+            annual += growth_shift
+        if annual <= -1:
+            raise ValueError(f"Scenario return for {account.name} must be above -100%.")
+        rates.append(annual / 12 if account.category == "Debt" else (1 + annual) ** (1 / 12) - 1)
+    return rates
+
+
+def _advance_balances(
+    accounts: list[Account], balances: list[float], rates: list[float], month: int
+) -> None:
+    for i, account in enumerate(accounts):
+        flow = account.monthly_flow * (1 + account.contribution_growth) ** ((month - 1) // 12)
+        grown = balances[i] * (1 + rates[i])
+        balances[i] = max(0, grown - flow) if account.category == "Debt" else grown + flow
+
+
+def _month_date(as_of: date, month: int) -> date:
+    offset = as_of.year * 12 + as_of.month - 1 + month
+    year, zero_month = divmod(offset, 12)
+    return date(year, zero_month + 1, min(as_of.day, calendar.monthrange(year, zero_month + 1)[1]))
+
+
+def estimate_balances(accounts: list[Account], as_of: date, today: date) -> list[float]:
+    """Estimate balances after completed monthly anniversaries, without saving them."""
+    validate_accounts(accounts)
+    if today < as_of:
+        raise ValueError("Estimate date cannot be before the snapshot.")
+    months = (today.year - as_of.year) * 12 + today.month - as_of.month
+    if _month_date(as_of, months) > today:
+        months -= 1
+    balances = [account.balance for account in accounts]
+    rates = _monthly_rates(accounts)
+    for month in range(1, months + 1):
+        _advance_balances(accounts, balances, rates, month)
+    return balances
+
+
 def project(
     accounts: list[Account],
     as_of: date,
@@ -73,31 +115,14 @@ def project(
         raise ValueError("Inflation must be between -5% and 25%.")
     if not math.isfinite(growth_shift) or not -0.5 <= growth_shift <= 0.5:
         raise ValueError("Scenario shift must be between -50 and 50 percentage points.")
-    rates = []
-    for account in accounts:
-        annual = account.annual_return
-        if account.category in ("Investment", "Pension", "Property"):
-            annual += growth_shift
-        if annual <= -1:
-            raise ValueError(f"Scenario return for {account.name} must be above -100%.")
-        rates.append(annual / 12 if account.category == "Debt" else (1 + annual) ** (1 / 12) - 1)
+    rates = _monthly_rates(accounts, growth_shift)
 
     balances = [a.balance for a in accounts]
     points = []
     for month in range(years * 12 + 1):
         if month:
-            for i, account in enumerate(accounts):
-                # Contributions step up on each anniversary, not before the first payment.
-                flow = account.monthly_flow * (1 + account.contribution_growth) ** (
-                    (month - 1) // 12
-                )
-                grown = balances[i] * (1 + rates[i])
-                balances[i] = max(0, grown - flow) if account.category == "Debt" else grown + flow
-        offset = as_of.year * 12 + as_of.month - 1 + month
-        year, zero_month = divmod(offset, 12)
-        point_date = date(
-            year, zero_month + 1, min(as_of.day, calendar.monthrange(year, zero_month + 1)[1])
-        )
+            _advance_balances(accounts, balances, rates, month)
+        point_date = _month_date(as_of, month)
         net = sum(
             -balance if a.category == "Debt" else balance
             for a, balance in zip(accounts, balances, strict=True)

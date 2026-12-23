@@ -8,7 +8,7 @@ import pandas as pd
 import streamlit as st
 
 from wealth_tracker.budget_ui import render_budget
-from wealth_tracker.model import CATEGORIES, Account, project, validate_accounts
+from wealth_tracker.model import CATEGORIES, Account, estimate_balances, project, validate_accounts
 from wealth_tracker.storage import (
     DEFAULT_DB,
     history,
@@ -111,6 +111,40 @@ def main() -> None:
     with overview:
         if selected:
             saved_accounts = load_snapshot(DEFAULT_DB, selected)
+            balances = estimate_balances(saved_accounts, selected, date.today())
+            estimated_assets = sum(
+                balance
+                for a, balance in zip(saved_accounts, balances, strict=True)
+                if a.category != "Debt"
+            )
+            estimated_debt = sum(
+                balance
+                for a, balance in zip(saved_accounts, balances, strict=True)
+                if a.category == "Debt"
+            )
+            estimated_net = estimated_assets - estimated_debt
+            st.subheader("Estimated balances today")
+            st.caption(
+                f"Estimated from the {selected.isoformat()} snapshot using its saved monthly "
+                "amounts and rates. A month is applied on each monthly anniversary. "
+                "These are estimates, not verified balances or recorded history."
+            )
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Estimated net worth", f"£{estimated_net:,.2f}")
+            c2.metric("Estimated assets", f"£{estimated_assets:,.2f}")
+            c3.metric("Estimated liabilities", f"£{estimated_debt:,.2f}")
+            estimate_frame = account_frame(saved_accounts)[[NAME, CATEGORY, BALANCE]]
+            estimate_frame[BALANCE] = balances
+            st.dataframe(
+                estimate_frame.style.format({BALANCE: "{:,.2f}"}),
+                hide_index=True,
+                width="stretch",
+            )
+            st.caption(
+                "Update monthly contributions, repayments and annual interest or returns in "
+                "Accounts & snapshots, then save a reviewed snapshot. Budget items are not linked."
+            )
+            st.subheader("Recorded snapshot")
             net = sum(a.signed_balance for a in saved_accounts)
             assets = sum(a.balance for a in saved_accounts if a.category != "Debt")
             debt = sum(a.balance for a in saved_accounts if a.category == "Debt")
@@ -119,8 +153,9 @@ def main() -> None:
             c2.metric("Assets (including pensions and property)", f"£{assets:,.2f}")
             c3.metric("Liabilities", f"£{debt:,.2f}")
             st.caption(f"Recorded snapshot: {selected.isoformat()}. Forecasts are not history.")
+            recorded_accounts = account_frame(saved_accounts)[[NAME, CATEGORY, BALANCE]]
             st.dataframe(
-                account_frame(saved_accounts)[[NAME, CATEGORY, BALANCE]],
+                recorded_accounts.style.format({BALANCE: "{:,.2f}"}),
                 hide_index=True,
                 width="stretch",
             )

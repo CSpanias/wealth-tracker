@@ -92,6 +92,12 @@ wealth-tracker --db /mnt/c/pentest/GitHub/wealth-tracker/data/wealth.db
 - Select a saved snapshot to view or copy it. To record a later balance update,
   change the date and balances, then save. All accounts form a complete snapshot;
   missing accounts are not carried forward.
+- **Overview** estimates today's balances from the selected snapshot using its
+  saved monthly contributions, debt repayments and annual rates. Each completed
+  monthly anniversary applies one month's interest and flow; short months use
+  their last day. Debt stops at zero. These estimates are not actual balances
+  and are never saved as snapshots. Update and save reviewed account assumptions
+  when payments or rates change. Budget items are not linked to accounts.
 - Use **Preview projections without saving** to try draft account assumptions.
   Adjust years, inflation and the scenario spread in **Projections**. Unsaved
   drafts and scenario controls do not persist across app restarts.

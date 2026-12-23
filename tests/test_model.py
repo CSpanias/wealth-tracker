@@ -2,7 +2,7 @@ from datetime import date
 
 import pytest
 
-from wealth_tracker.model import Account, project, validate_accounts
+from wealth_tracker.model import Account, estimate_balances, project, validate_accounts
 
 DAY = date(2024, 1, 31)
 
@@ -77,3 +77,25 @@ def test_empty_and_duplicate_accounts_are_rejected():
 def test_invalid_shifted_return_is_rejected():
     with pytest.raises(ValueError, match="above -100%"):
         project([Account("ISA", "Investment", 1, annual_return=-0.99)], DAY, 1, 0, -0.02)
+
+
+def test_current_estimates_apply_completed_anniversaries_with_interest_and_debt_floor():
+    accounts = [
+        Account("Savings", "Cash", 1000, 100, 0.12),
+        Account("Loan", "Debt", 150, 100, 0.12),
+    ]
+    assert estimate_balances(accounts, DAY, date(2024, 2, 28)) == [1000, 150]
+    month_one = estimate_balances(accounts, DAY, date(2024, 2, 29))
+    assert month_one == pytest.approx([1000 * 1.12 ** (1 / 12) + 100, 51.5])
+    assert estimate_balances(accounts, DAY, date(2024, 3, 30)) == month_one
+    month_two = estimate_balances(accounts, DAY, date(2024, 3, 31))
+    assert month_two == pytest.approx([month_one[0] * 1.12 ** (1 / 12) + 100, 0])
+    assert project(accounts, DAY, 1, 0)[2].net_worth == pytest.approx(month_two[0])
+
+
+def test_current_estimates_use_saved_flow_growth_and_do_not_mutate_accounts():
+    accounts = [Account("Savings", "Cash", 0, 100, 0, 0.1)]
+    assert estimate_balances(accounts, DAY, date(2025, 2, 28)) == pytest.approx([1310])
+    assert accounts[0].balance == 0
+    with pytest.raises(ValueError, match="before the snapshot"):
+        estimate_balances(accounts, DAY, date(2024, 1, 30))

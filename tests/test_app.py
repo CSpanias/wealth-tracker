@@ -33,10 +33,12 @@ def test_saved_accounts_render_project_and_require_review_before_save(tmp_path, 
     app = AppTest.from_file(str(APP)).run(timeout=20)
     assert not app.exception
     assert not app.error
-    assert app.metric[0].value == "£9,000.00"
+    metrics = {m.label: m.value for m in app.metric}
+    assert metrics["Net worth"] == "£9,000.00"
+    assert "Estimated net worth" in metrics
     app.slider[0].set_value(10).run()
     assert not app.exception
-    assert "Central ending net worth" in app.metric[3].label
+    assert any("Central ending net worth" in metric.label for metric in app.metric)
     app.button(key="save-snapshot").click().run()
     assert any("Review and confirm" in e.value for e in app.error)
     next(
@@ -52,6 +54,24 @@ def test_saved_accounts_render_project_and_require_review_before_save(tmp_path, 
     assert not app.exception
     assert not app.error
     assert storage.list_snapshots(db)[0][1] == "Reviewed update"
+
+
+def test_overview_estimate_is_separate_from_recorded_balances(tmp_path, monkeypatch):
+    db = tmp_path / "test.db"
+    monkeypatch.setattr(storage, "DEFAULT_DB", db)
+    today = date.today()
+    as_of = date(today.year - 1, today.month, 1)
+    accounts = [Account("Savings", "Cash", 1000, 100), Account("Loan", "Debt", 500, 100)]
+    storage.save_snapshot(db, as_of, accounts)
+    app = AppTest.from_file(str(APP)).run(timeout=20)
+    assert not app.exception
+    metrics = {m.label: m.value for m in app.metric}
+    assert metrics["Estimated net worth"] == "£2,200.00"
+    assert metrics["Net worth"] == "£500.00"
+    account_tables = [table.value for table in app.dataframe if "Balance (£)" in table.value]
+    assert list(account_tables[0]["Balance (£)"]) == [2200, 0]
+    assert list(account_tables[1]["Balance (£)"]) == [1000, 500]
+    assert storage.load_snapshot(db, as_of) == accounts
 
 
 @pytest.mark.parametrize(

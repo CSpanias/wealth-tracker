@@ -187,20 +187,24 @@ def render_budget(path: Path) -> None:
             st.info("Enter your incomes and monthly items, then calculate or save your budget.")
             return
         summary = calculate_budget(budget)
-        your, partner, joint = st.columns(3)
-        your.metric("Your joint-account transfer", f"£{summary.your_joint_pence / 100:,.2f}")
-        partner.metric(
-            "Partner's joint-account transfer", f"£{summary.partner_joint_pence / 100:,.2f}"
-        )
-        joint.metric(
-            "Joint account needs",
-            f"£{(summary.your_joint_pence + summary.partner_joint_pence) / 100:,.2f}",
-        )
-        your, partner = st.columns(2)
-        your.metric("Your planned remainder", f"£{summary.your_remaining_pence / 100:,.2f}")
-        partner.metric(
-            "Partner's planned remainder", f"£{summary.partner_remaining_pence / 100:,.2f}"
-        )
+        with st.container(border=True):
+            st.markdown("**Joint account transfers**")
+            your, partner, joint = st.columns(3)
+            your.metric("Your joint-account transfer", f"£{summary.your_joint_pence / 100:,.2f}")
+            partner.metric(
+                "Partner's joint-account transfer", f"£{summary.partner_joint_pence / 100:,.2f}"
+            )
+            joint.metric(
+                "Joint account needs",
+                f"£{(summary.your_joint_pence + summary.partner_joint_pence) / 100:,.2f}",
+            )
+        with st.container(border=True):
+            st.markdown("**After all planned items**")
+            your, partner, _ = st.columns(3)
+            your.metric("Your planned remainder", f"£{summary.your_remaining_pence / 100:,.2f}")
+            partner.metric(
+                "Partner's planned remainder", f"£{summary.partner_remaining_pence / 100:,.2f}"
+            )
         if summary.your_remaining_pence < 0 or summary.partner_remaining_pence < 0:
             st.warning(
                 "The plan exceeds at least one person's take-home income. Review the shortfall."
@@ -219,6 +223,7 @@ def render_budget(path: Path) -> None:
                 f"{income_percentage:.2%} of each person's take-home income. "
                 "Equal and personal rows can change the overall percentages."
             )
+        st.markdown("**Monthly item breakdown**")
         rows = pd.DataFrame(
             [
                 {
@@ -250,14 +255,16 @@ def render_budget(path: Path) -> None:
             hide_index=True,
             width="stretch",
         )
-        spending, savings, actual = st.columns(3)
-        spending.metric("Planned spending", f"£{summary.expenses_pence / 100:,.2f}")
-        savings.metric("Planned savings / transfers", f"£{summary.savings_pence / 100:,.2f}")
-        actual.metric("Recorded spending", f"£{summary.actual_expenses_pence / 100:,.2f}")
-        st.caption(
-            f"Actual spending entered for {summary.actual_expense_count} of "
-            f"{summary.expense_count} expense items. Savings / transfers are not spending."
-        )
+        with st.container(border=True):
+            st.markdown("**Monthly totals**")
+            spending, savings, actual = st.columns(3)
+            spending.metric("Planned spending", f"£{summary.expenses_pence / 100:,.2f}")
+            savings.metric("Planned savings / transfers", f"£{summary.savings_pence / 100:,.2f}")
+            actual.metric("Recorded spending", f"£{summary.actual_expenses_pence / 100:,.2f}")
+            st.caption(
+                f"Actual spending entered for {summary.actual_expense_count} of "
+                f"{summary.expense_count} expense items. Savings / transfers are not spending."
+            )
         st.download_button(
             "Export monthly budget (CSV)",
             rows.to_csv(index=False).encode("utf-8"),
