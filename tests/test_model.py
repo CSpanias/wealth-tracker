@@ -2,7 +2,15 @@ from datetime import date
 
 import pytest
 
-from wealth_tracker.model import Account, estimate_balances, project, validate_accounts
+from wealth_tracker.model import (
+    Account,
+    ContributionChange,
+    InvestmentPlan,
+    estimate_balances,
+    project,
+    project_investment,
+    validate_accounts,
+)
 
 DAY = date(2024, 1, 31)
 
@@ -99,3 +107,49 @@ def test_current_estimates_use_saved_flow_growth_and_do_not_mutate_accounts():
     assert accounts[0].balance == 0
     with pytest.raises(ValueError, match="before the snapshot"):
         estimate_balances(accounts, DAY, date(2024, 1, 30))
+
+
+def test_investment_schedule_uses_effective_dates_and_monthly_compounding():
+    plan = InvestmentPlan(
+        "ISA",
+        DAY,
+        1000,
+        0.12,
+        1,
+        (
+            ContributionChange(date(2024, 3, 1), 200),
+            ContributionChange(date(2024, 2, 29), 100),
+            ContributionChange(date(2024, 4, 1), 0),
+        ),
+    )
+    points = project_investment(plan)
+    rate = 1.12 ** (1 / 12)
+    assert points[1].date == date(2024, 2, 29)
+    assert points[1].balance == pytest.approx(1000 * rate + 100)
+    assert points[2].balance == pytest.approx((1000 * rate + 100) * rate + 200)
+    assert points[3].contributed == 300
+    assert points[-1].contributed == 300
+
+
+def test_investment_schedule_with_no_changes_and_duplicate_dates():
+    plan = InvestmentPlan("ISA", DAY, 1000, 0, 1, ())
+    assert project_investment(plan)[-1].balance == 1000
+    assert project_investment(plan)[-1].contributed == 0
+    with pytest.raises(ValueError, match="different start dates"):
+        InvestmentPlan(
+            "ISA",
+            DAY,
+            1000,
+            0,
+            1,
+            (ContributionChange(DAY, 1), ContributionChange(DAY, 2)),
+        )
+    with pytest.raises(ValueError, match="Monthly contributions"):
+        ContributionChange(DAY, float("nan"))
+
+
+def test_investment_changes_between_payment_dates_do_not_backdate_payments():
+    plan = InvestmentPlan("ISA", DAY, 0, 0, 1, (ContributionChange(date(2024, 3, 1), 100),))
+    points = project_investment(plan)
+    assert points[1].contributed == 0
+    assert points[2].contributed == 100

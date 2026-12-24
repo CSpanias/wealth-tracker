@@ -148,6 +148,21 @@ costs are allocated but payments between people are not calculated. Budget saves
 do not update net-worth snapshots or projection contributions; maintain those
 separately. The existing workbook importer still imports only net-worth assumptions.
 
+## ISA investments
+
+The **ISA investments** tab saves a separate plan for each account, including its
+starting balance and date, annual effective interest or return after fees, and
+projection length. Add dated monthly contribution changes in any order. Each
+amount starts on its chosen date and continues until the next change; before the
+first change, contributions are zero. Add a zero amount to stop contributing.
+
+Interest compounds monthly and contributions are added on each monthly anniversary
+of the starting date, using the amount in effect on that day. Short months use
+their last day. Results are illustrative, not verified account balances; rates
+are constant and ISA allowances, taxes, inflation and withdrawals are not
+modelled. Saved ISA plans are independent of snapshots, Overview and the household
+budget. The monthly projection can be exported to CSV.
+
 ## Workbook import
 
 The initial adapter supports the inspected **Networth Estimate** layout. It checks

@@ -2,18 +2,31 @@
 
 import hashlib
 import sqlite3
-from datetime import date
+from datetime import date, datetime
+from pathlib import Path
 
 import pandas as pd
 import streamlit as st
 
 from wealth_tracker.budget_ui import render_budget
-from wealth_tracker.model import CATEGORIES, Account, estimate_balances, project, validate_accounts
+from wealth_tracker.model import (
+    CATEGORIES,
+    Account,
+    ContributionChange,
+    InvestmentPlan,
+    estimate_balances,
+    project,
+    project_investment,
+    validate_accounts,
+)
 from wealth_tracker.storage import (
     DEFAULT_DB,
     history,
+    list_investment_plans,
     list_snapshots,
+    load_investment_plan,
     load_snapshot,
+    save_investment_plan,
     save_snapshot,
 )
 from wealth_tracker.workbook import preview_workbook
@@ -60,6 +73,149 @@ def frame_accounts(frame: pd.DataFrame) -> list[Account]:
         )
     validate_accounts(accounts)
     return accounts
+
+
+def render_investments(path: Path) -> None:
+    st.subheader("ISA savings and investments")
+    st.caption(
+        "Plan each account separately. These saved plans do not change snapshots, "
+        "the Overview or household budget."
+    )
+    plans = list_investment_plans(path)
+    labels = dict(plans)
+    saved_selection = st.session_state.pop("investment-saved-selection", None)
+    if saved_selection is not None:
+        st.session_state["investment-selection"] = saved_selection
+    selected = st.selectbox(
+        "Investment plan",
+        [None, *labels],
+        format_func=lambda value: labels[value] if value is not None else "Create a new plan",
+        key="investment-selection",
+    )
+    saved = load_investment_plan(path, selected) if selected is not None else None
+    saved_message = st.session_state.pop("investment-saved-message", None)
+    if saved_message:
+        st.success(saved_message)
+    with st.form(f"investment-form-{selected}"):
+        name = st.text_input("ISA account name", value=saved.name if saved else "")
+        first, second = st.columns(2)
+        as_of = first.date_input(
+            "Starting balance date", value=saved.as_of if saved else date.today()
+        )
+        balance = second.number_input(
+            "Starting balance (£)",
+            min_value=0.0,
+            max_value=1e12,
+            value=saved.balance if saved else 0.0,
+            step=0.01,
+        )
+        first, second = st.columns(2)
+        annual_return = first.number_input(
+            "Annual interest / return (%)",
+            min_value=-99.0,
+            max_value=100.0,
+            value=saved.annual_return * 100 if saved else 0.0,
+            step=0.1,
+        )
+        years = second.number_input(
+            "Projection years",
+            min_value=1,
+            max_value=60,
+            value=saved.years if saved else 10,
+        )
+        st.markdown("**Monthly contribution changes**")
+        st.caption(
+            "Each amount applies from its start date until the next change. "
+            "Before the first change the contribution is £0. Enter £0 to stop payments."
+        )
+        changes_frame = pd.DataFrame(
+            [
+                {"Start date": change.start, "Monthly amount (£)": change.monthly_amount}
+                for change in (saved.changes if saved else ())
+            ],
+            columns=["Start date", "Monthly amount (£)"],
+        )
+        changes_frame["Start date"] = pd.Series(
+            [change.start for change in (saved.changes if saved else ())], dtype="datetime64[ms]"
+        )
+        changes_frame["Monthly amount (£)"] = changes_frame["Monthly amount (£)"].astype(float)
+        edited_changes = st.data_editor(
+            changes_frame,
+            num_rows="dynamic",
+            hide_index=True,
+            width="stretch",
+            column_config={
+                "Start date": st.column_config.DateColumn("Start date", required=True),
+                "Monthly amount (£)": st.column_config.NumberColumn(
+                    "Monthly amount (£)", min_value=0.0, max_value=1e9, step=0.01, required=True
+                ),
+            },
+            key=f"investment-changes-{selected}",
+        )
+        preview = st.form_submit_button("Calculate investment projection")
+        save = st.form_submit_button("Save investment plan", type="primary")
+    if not saved and not (preview or save):
+        st.info("Enter an account and calculate or save its plan.")
+        return
+    try:
+        changes = []
+        for row in edited_changes.to_dict("records"):
+            start = row["Start date"]
+            if pd.isna(start) or not isinstance(start, (date, datetime)):
+                raise ValueError("Every contribution change needs a start date.")
+            if isinstance(start, datetime):
+                start = start.date()
+            if pd.isna(row["Monthly amount (£)"]):
+                raise ValueError("Every contribution change needs a monthly amount.")
+            changes.append(ContributionChange(start, float(row["Monthly amount (£)"])))
+        plan = InvestmentPlan(name, as_of, balance, annual_return / 100, int(years), tuple(changes))
+        if save:
+            plan_id = save_investment_plan(path, plan, selected)
+            st.session_state["investment-saved-selection"] = plan_id
+            st.session_state["investment-saved-message"] = "Investment plan saved locally."
+            st.rerun()
+        points = project_investment(plan)
+    except (ValueError, TypeError) as exc:
+        st.error(f"Cannot use this investment plan: {exc}")
+        return
+    st.caption(
+        "The annual rate is a constant effective rate after fees. Interest compounds monthly; "
+        "contributions are added on each monthly anniversary of the starting date, using "
+        "the amount in effect on that day. Short months use their last day."
+    )
+    final = points[-1]
+    first, second, third = st.columns(3)
+    first.metric("Projected balance", f"£{final.balance:,.2f}")
+    second.metric("Contributions", f"£{final.contributed:,.2f}")
+    third.metric("Estimated growth", f"£{final.balance - plan.balance - final.contributed:,.2f}")
+    chart = pd.DataFrame(
+        {"Date": [p.date for p in points], "Projected balance": [p.balance for p in points]}
+    ).set_index("Date")
+    st.line_chart(chart, y_label="GBP")
+    detail = pd.DataFrame(
+        [
+            {"Date": p.date, "Projected balance (£)": p.balance, "Contributions (£)": p.contributed}
+            for p in points
+        ]
+    )
+    with st.expander("Monthly projection"):
+        st.dataframe(
+            detail.style.format(
+                {column: "{:,.2f}" for column in detail.columns if column != "Date"}
+            ),
+            hide_index=True,
+            width="stretch",
+        )
+        st.download_button(
+            "Export investment projection (CSV)",
+            detail.to_csv(index=False).encode("utf-8"),
+            "investment-projection.csv",
+            "text/csv",
+        )
+    st.warning(
+        "Illustration only, not financial advice. Returns can change or be negative. "
+        "Inflation, taxes, ISA allowances and withdrawals are not modelled."
+    )
 
 
 def main() -> None:
@@ -109,8 +265,8 @@ def main() -> None:
                         st.warning(message)
                     st.caption("Preview only. Nothing is saved until you confirm below.")
 
-    household, overview, editor, scenarios = st.tabs(
-        ["Household budget", "Overview", "Accounts & snapshots", "Projections"]
+    household, overview, editor, investments, scenarios = st.tabs(
+        ["Household budget", "Overview", "Accounts & snapshots", "ISA investments", "Projections"]
     )
     with overview:
         if selected:
@@ -257,6 +413,9 @@ def main() -> None:
 
     with household:
         render_budget(DEFAULT_DB)
+
+    with investments:
+        render_investments(DEFAULT_DB)
 
     with scenarios:
         st.subheader("What could the future look like?")

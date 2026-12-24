@@ -3,7 +3,7 @@ from datetime import date, timedelta
 import pytest
 
 from wealth_tracker import storage
-from wealth_tracker.model import Account
+from wealth_tracker.model import Account, ContributionChange, InvestmentPlan
 from wealth_tracker.storage import history, list_snapshots, load_snapshot, save_snapshot
 
 
@@ -67,3 +67,36 @@ def test_source_install_preserves_existing_project_database(tmp_path, monkeypatc
     monkeypatch.setattr(storage, "__file__", str(tmp_path / "wealth_tracker" / "storage.py"))
     (tmp_path / "pyproject.toml").touch()
     assert storage.default_database() == tmp_path / "data" / "wealth.db"
+
+
+def test_investment_plan_round_trip_update_and_duplicate_name(tmp_path):
+    db = tmp_path / "test.db"
+    day = date(2025, 1, 1)
+    save_snapshot(db, day, [Account("Cash ISA", "Cash", 123)])
+    plan = InvestmentPlan(
+        " ISA ",
+        day,
+        1000.005,
+        0.045,
+        10,
+        (ContributionChange(date(2026, 1, 1), 200), ContributionChange(day, 100.005)),
+    )
+    plan_id = storage.save_investment_plan(db, plan)
+    loaded = storage.load_investment_plan(db, plan_id)
+    assert loaded == InvestmentPlan(
+        "ISA",
+        day,
+        1000.01,
+        0.045,
+        10,
+        (ContributionChange(day, 100.01), ContributionChange(date(2026, 1, 1), 200)),
+    )
+    assert storage.list_investment_plans(db) == [(plan_id, "ISA")]
+    with pytest.raises(ValueError, match="already exists"):
+        storage.save_investment_plan(db, InvestmentPlan("isa", day, 0, 0, 1, ()))
+    updated = InvestmentPlan("ISA", day, 2000, 0.03, 5, (ContributionChange(day, 50),))
+    storage.save_investment_plan(db, updated, plan_id)
+    assert storage.load_investment_plan(db, plan_id) == updated
+    assert load_snapshot(db, day) == [Account("Cash ISA", "Cash", 123)]
+    with pytest.raises(ValueError, match="not found"):
+        storage.save_investment_plan(db, InvestmentPlan("Other", day, 0, 0, 1, ()), plan_id + 1)

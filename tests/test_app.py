@@ -95,6 +95,37 @@ def test_saving_new_snapshot_confirms_and_selects_it(tmp_path, monkeypatch):
     assert storage.load_snapshot(db, today) == [Account("Savings", "Cash", 1000)]
 
 
+def test_investment_plan_can_be_saved_and_reloaded(tmp_path, monkeypatch):
+    db = tmp_path / "test.db"
+    monkeypatch.setattr(storage, "DEFAULT_DB", db)
+    app = AppTest.from_file(str(APP)).run(timeout=20)
+    next(w for w in app.text_input if w.label == "ISA account name").set_value("My ISA")
+    next(w for w in app.number_input if w.label == "Starting balance (£)").set_value(1000)
+    next(w for w in app.number_input if w.label == "Annual interest / return (%)").set_value(0.0)
+    next(w for w in app.number_input if w.label == "Projection years").set_value(1)
+    app.session_state["investment-changes-None"] = {
+        "edited_rows": {},
+        "deleted_rows": [],
+        "added_rows": [{"Start date": date.today().isoformat(), "Monthly amount (£)": 100.0}],
+    }
+    next(w for w in app.button if w.label == "Save investment plan").click().run(timeout=20)
+    assert not app.exception
+    assert not app.error
+    assert any("Investment plan saved" in message.value for message in app.success)
+    plan_id, _ = storage.list_investment_plans(db)[0]
+    assert app.selectbox(key="investment-selection").value == plan_id
+    assert storage.load_investment_plan(db, plan_id).changes[0].monthly_amount == 100
+    assert {m.label: m.value for m in app.metric}["Projected balance"] == "£2,200.00"
+    assert storage.list_snapshots(db) == []
+    next(w for w in app.number_input if w.label == "Starting balance (£)").set_value(2000)
+    next(w for w in app.button if w.label == "Calculate investment projection").click().run()
+    assert {m.label: m.value for m in app.metric}["Projected balance"] == "£3,200.00"
+    assert storage.load_investment_plan(db, plan_id).balance == 1000
+    next(w for w in app.button if w.label == "Save investment plan").click().run()
+    assert not app.exception
+    assert storage.load_investment_plan(db, plan_id).balance == 2000
+
+
 @pytest.mark.parametrize(
     ("category", "expected", "balance"),
     [("Cash", "267,718.87", 267718.87), ("Debt", "-267,718.87", -267718.87)],

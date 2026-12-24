@@ -86,6 +86,75 @@ def _month_date(as_of: date, month: int) -> date:
     return date(year, zero_month + 1, min(as_of.day, calendar.monthrange(year, zero_month + 1)[1]))
 
 
+@dataclass(frozen=True)
+class ContributionChange:
+    start: date
+    monthly_amount: float
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.start, date):
+            raise ValueError("Every contribution change needs a start date.")
+        if (
+            isinstance(self.monthly_amount, bool)
+            or not isinstance(self.monthly_amount, (int, float))
+            or not math.isfinite(self.monthly_amount)
+            or not 0 <= self.monthly_amount <= 1e9
+        ):
+            raise ValueError("Monthly contributions must be between £0 and £1,000,000,000.")
+
+
+@dataclass(frozen=True)
+class InvestmentPlan:
+    name: str
+    as_of: date
+    balance: float
+    annual_return: float
+    years: int
+    changes: tuple[ContributionChange, ...]
+
+    def __post_init__(self) -> None:
+        Account(self.name, "Investment", self.balance, annual_return=self.annual_return)
+        if not isinstance(self.as_of, date):
+            raise ValueError("Choose a starting balance date.")
+        if (
+            isinstance(self.years, bool)
+            or not isinstance(self.years, int)
+            or not 1 <= self.years <= 60
+        ):
+            raise ValueError("Projection length must be between 1 and 60 years.")
+        if self.as_of.year + self.years > date.max.year:
+            raise ValueError("The projection end date is outside the supported date range.")
+        starts = [change.start for change in self.changes]
+        if len(set(starts)) != len(starts):
+            raise ValueError("Contribution changes must have different start dates.")
+
+
+@dataclass(frozen=True)
+class InvestmentPoint:
+    date: date
+    balance: float
+    contributed: float
+
+
+def project_investment(plan: InvestmentPlan) -> list[InvestmentPoint]:
+    changes = sorted(plan.changes, key=lambda change: change.start)
+    rate = (1 + plan.annual_return) ** (1 / 12) - 1
+    balance = plan.balance
+    contributed = 0.0
+    points = [InvestmentPoint(plan.as_of, balance, contributed)]
+    change_index = 0
+    amount = 0.0
+    for month in range(1, plan.years * 12 + 1):
+        day = _month_date(plan.as_of, month)
+        while change_index < len(changes) and changes[change_index].start <= day:
+            amount = changes[change_index].monthly_amount
+            change_index += 1
+        balance = balance * (1 + rate) + amount
+        contributed += amount
+        points.append(InvestmentPoint(day, balance, contributed))
+    return points
+
+
 def estimate_balances(accounts: list[Account], as_of: date, today: date) -> list[float]:
     """Estimate balances after completed monthly anniversaries, without saving them."""
     validate_accounts(accounts)
